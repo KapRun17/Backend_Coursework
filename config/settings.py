@@ -35,6 +35,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Просроченные брони снимаются при обычных запросах к API и админке.
+    'reservations.middleware.ExpiredReservationCleanupMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'

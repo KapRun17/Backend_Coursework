@@ -1,25 +1,27 @@
 from django.test import TestCase
 from django.utils import timezone
 
-from .models import Event
+from .models import Event, Reservation, Session, Ticket
+from .services import release_expired_reservations
 
 
 class EventApiTests(TestCase):
-    """Проверки базового чтения опубликованных событий через API."""
+    """Проверки каталога, сеансов и резервирования через API."""
 
     def test_event_list_returns_only_published_events(self):
-        # Опубликованное событие должно быть видно в публичном списке.
+        """Публичный каталог должен скрывать неопубликованные мероприятия."""
         Event.objects.create(
-            title='Концерт',
-            venue='Большой зал',
-            start_at=timezone.now(),
+            title='Гамлет',
+            event_type=Event.EventType.THEATER,
+            venue='Большой театр',
+            duration_minutes=150,
             is_published=True,
         )
-        # Черновик события не должен попадать в публичный API.
         Event.objects.create(
-            title='Закрытая репетиция',
-            venue='Малая сцена',
-            start_at=timezone.now(),
+            title='Служебный показ',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 1',
+            duration_minutes=90,
             is_published=False,
         )
 
@@ -27,4 +29,281 @@ class EventApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()), 1)
-        self.assertEqual(response.json()[0]['title'], 'Концерт')
+        self.assertEqual(response.json()[0]['title'], 'Гамлет')
+
+    def test_session_list_by_date_returns_only_selected_day(self):
+        """Список по дате должен возвращать только сеансы выбранного дня."""
+        event = Event.objects.create(
+            title='Интерстеллар',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 2',
+            duration_minutes=169,
+            is_published=True,
+        )
+        Session.objects.create(
+            event=event,
+            start_at=timezone.datetime(2026, 5, 10, 18, 0, tzinfo=timezone.get_current_timezone()),
+            is_published=True,
+        )
+        Session.objects.create(
+            event=event,
+            start_at=timezone.datetime(2026, 5, 11, 20, 0, tzinfo=timezone.get_current_timezone()),
+            is_published=True,
+        )
+
+        response = self.client.get('/api/sessions/by-date/?date=2026-05-10')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+        self.assertEqual(response.json()[0]['title'], 'Интерстеллар')
+
+    def test_event_session_list_returns_sessions_for_selected_event(self):
+        """Список сеансов мероприятия должен поддерживать выбор дат после карточки."""
+        event = Event.objects.create(
+            title='Щелкунчик',
+            event_type=Event.EventType.THEATER,
+            venue='Сцена А',
+            duration_minutes=140,
+            is_published=True,
+        )
+        Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        Session.objects.create(
+            event=event,
+            start_at=timezone.now() + timezone.timedelta(days=1),
+            is_published=True,
+        )
+
+        response = self.client.get(f'/api/events/{event.id}/sessions/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 2)
+        self.assertEqual(response.json()[0]['event_id'], event.id)
+
+    def test_ticket_list_returns_tickets_for_selected_session(self):
+        """API должен возвращать билеты только выбранного опубликованного сеанса."""
+        event = Event.objects.create(
+            title='Пиковая дама',
+            event_type=Event.EventType.THEATER,
+            venue='Основная сцена',
+            duration_minutes=130,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        Ticket.objects.create(
+            session=session,
+            seat_number='A1',
+            price='1500.00',
+            status=Ticket.Status.AVAILABLE,
+        )
+        Ticket.objects.create(
+            session=session,
+            seat_number='A2',
+            price='1500.00',
+            status=Ticket.Status.RESERVED,
+        )
+
+        response = self.client.get(f'/api/sessions/{session.id}/tickets/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 2)
+        self.assertEqual(response.json()[0]['seat_number'], 'A1')
+
+    def test_reservation_creation_marks_ticket_as_reserved(self):
+        """Создание резервирования должно менять статус билета."""
+        event = Event.objects.create(
+            title='Дюна',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 5',
+            duration_minutes=155,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='B5',
+            price='2300.00',
+            status=Ticket.Status.AVAILABLE,
+        )
+
+        response = self.client.post(
+            '/api/reservations/',
+            data={
+                'ticket_id': ticket.id,
+                'customer_name': 'Иван Петров',
+                'customer_email': 'ivan@example.com',
+                'comment': 'Нужен билет у прохода',
+            },
+            content_type='application/json',
+        )
+
+        ticket.refresh_from_db()
+        reservation = Reservation.objects.get()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(ticket.status, Ticket.Status.RESERVED)
+        self.assertEqual(reservation.customer_name, 'Иван Петров')
+        self.assertEqual(
+            reservation.expires_at.replace(second=0, microsecond=0),
+            (reservation.reserved_at + timezone.timedelta(minutes=1)).replace(second=0, microsecond=0),
+        )
+
+    def test_reservation_creation_rejects_unavailable_ticket(self):
+        """Нельзя создать резервирование для уже недоступного билета."""
+        event = Event.objects.create(
+            title='Премьера',
+            event_type=Event.EventType.THEATER,
+            venue='Камерный зал',
+            duration_minutes=100,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='C3',
+            price='1800.00',
+            status=Ticket.Status.RESERVED,
+        )
+
+        response = self.client.post(
+            '/api/reservations/',
+            data={
+                'ticket_id': ticket.id,
+                'customer_name': 'Мария Соколова',
+                'customer_email': 'maria@example.com',
+            },
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Reservation.objects.count(), 0)
+
+    def test_purchase_marks_ticket_as_sold(self):
+        """Mock-покупка должна переводить билет в состояние продажи."""
+        event = Event.objects.create(
+            title='Король Лев',
+            event_type=Event.EventType.THEATER,
+            venue='Главная сцена',
+            duration_minutes=125,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='D7',
+            price='2500.00',
+            status=Ticket.Status.AVAILABLE,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Ольга Смирнова',
+            customer_email='olga@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            status=Reservation.Status.ACTIVE,
+        )
+        ticket.status = Ticket.Status.RESERVED
+        ticket.save(update_fields=['status'])
+
+        response = self.client.post(f'/api/reservations/{reservation.id}/purchase/', data={}, content_type='application/json')
+
+        reservation.refresh_from_db()
+        ticket.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reservation.status, Reservation.Status.PURCHASED)
+        self.assertIsNotNone(reservation.purchased_at)
+        self.assertEqual(ticket.status, Ticket.Status.SOLD)
+
+    def test_expired_reservation_returns_ticket_to_available(self):
+        """Просроченная бронь должна освобождать билет для нового выбора."""
+        event = Event.objects.create(
+            title='Мастер и Маргарита',
+            event_type=Event.EventType.THEATER,
+            venue='Сцена Б',
+            duration_minutes=145,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='E2',
+            price='1700.00',
+            status=Ticket.Status.RESERVED,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Павел Миронов',
+            customer_email='pavel@example.com',
+            expires_at=timezone.now() - timezone.timedelta(seconds=5),
+            status=Reservation.Status.ACTIVE,
+        )
+
+        response = self.client.get(f'/api/sessions/{session.id}/tickets/')
+
+        reservation.refresh_from_db()
+        ticket.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reservation.status, Reservation.Status.EXPIRED)
+        self.assertEqual(ticket.status, Ticket.Status.AVAILABLE)
+        self.assertEqual(response.json()[0]['status'], Ticket.Status.AVAILABLE)
+
+    def test_expired_reservation_is_released_on_any_api_request(self):
+        """Просроченная бронь должна сниматься при следующем обращении к API."""
+        event = Event.objects.create(
+            title='Солярис',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 3',
+            duration_minutes=100,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='F1',
+            price='600.00',
+            status=Ticket.Status.RESERVED,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Елена Власова',
+            customer_email='elena@example.com',
+            expires_at=timezone.now() - timezone.timedelta(seconds=10),
+            status=Reservation.Status.ACTIVE,
+        )
+
+        response = self.client.get('/api/events/')
+
+        reservation.refresh_from_db()
+        ticket.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reservation.status, Reservation.Status.EXPIRED)
+        self.assertEqual(ticket.status, Ticket.Status.AVAILABLE)

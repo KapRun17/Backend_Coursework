@@ -2,38 +2,73 @@ from django.db import models
 
 
 class Event(models.Model):
-    """Событие, для которого доступны билеты."""
+    """Карточка мероприятия без привязки к конкретной дате показа."""
+
+    class EventType(models.TextChoices):
+        MOVIE = 'movie', 'Кино'
+        THEATER = 'theater', 'Театр'
 
     title = models.CharField(max_length=255, verbose_name='Название')
+    event_type = models.CharField(
+        max_length=16,
+        choices=EventType.choices,
+        verbose_name='Тип мероприятия',
+    )
     description = models.TextField(blank=True, verbose_name='Описание')
     venue = models.CharField(max_length=255, verbose_name='Место проведения')
+    duration_minutes = models.PositiveIntegerField(
+        default=120,
+        verbose_name='Продолжительность в минутах',
+    )
+    is_published = models.BooleanField(default=True, verbose_name='Опубликовано')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='Создано')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлено')
+
+    class Meta:
+        verbose_name = 'Мероприятие'
+        verbose_name_plural = 'Мероприятия'
+        ordering = ['title']
+
+    def __str__(self):
+        return self.title
+
+
+class Session(models.Model):
+    """Конкретный сеанс или показ мероприятия на выбранную дату."""
+
+    event = models.ForeignKey(
+        Event,
+        on_delete=models.CASCADE,
+        related_name='sessions',
+        verbose_name='Мероприятие',
+    )
     start_at = models.DateTimeField(verbose_name='Дата и время начала')
     is_published = models.BooleanField(default=True, verbose_name='Опубликовано')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Создано')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлено')
 
     class Meta:
-        verbose_name = 'Событие'
-        verbose_name_plural = 'События'
-        ordering = ['start_at', 'title']
+        verbose_name = 'Сеанс'
+        verbose_name_plural = 'Сеансы'
+        ordering = ['start_at']
 
     def __str__(self):
-        return self.title
+        return f'{self.event.title} - {self.start_at:%d.%m.%Y %H:%M}'
 
 
 class Ticket(models.Model):
-    """Билет, который может быть зарезервирован пользователем."""
+    """Билет, который относится к конкретному сеансу."""
 
     class Status(models.TextChoices):
         AVAILABLE = 'available', 'Доступен'
         RESERVED = 'reserved', 'Зарезервирован'
         SOLD = 'sold', 'Продан'
 
-    event = models.ForeignKey(
-        Event,
+    session = models.ForeignKey(
+        Session,
         on_delete=models.CASCADE,
         related_name='tickets',
-        verbose_name='Событие',
+        verbose_name='Сеанс',
     )
     seat_number = models.CharField(max_length=32, verbose_name='Номер места')
     price = models.DecimalField(
@@ -53,17 +88,17 @@ class Ticket(models.Model):
     class Meta:
         verbose_name = 'Билет'
         verbose_name_plural = 'Билеты'
-        ordering = ['event', 'seat_number']
+        ordering = ['session', 'seat_number']
         constraints = [
-            # Ограничение защищает от дублирования одного места в рамках события.
+            # Ограничение защищает от дублирования одного места в рамках сеанса.
             models.UniqueConstraint(
-                fields=['event', 'seat_number'],
-                name='unique_ticket_seat_per_event',
+                fields=['session', 'seat_number'],
+                name='unique_ticket_seat_per_session',
             ),
         ]
 
     def __str__(self):
-        return f'{self.event.title} - {self.seat_number}'
+        return f'{self.session.event.title} - {self.seat_number}'
 
 
 class Reservation(models.Model):
@@ -73,6 +108,7 @@ class Reservation(models.Model):
         ACTIVE = 'active', 'Активно'
         CANCELED = 'canceled', 'Отменено'
         EXPIRED = 'expired', 'Истекло'
+        PURCHASED = 'purchased', 'Выкуплено'
 
     ticket = models.OneToOneField(
         Ticket,
@@ -84,6 +120,11 @@ class Reservation(models.Model):
     customer_email = models.EmailField(verbose_name='Электронная почта')
     reserved_at = models.DateTimeField(auto_now_add=True, verbose_name='Дата резервирования')
     expires_at = models.DateTimeField(verbose_name='Срок действия резерва')
+    purchased_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Дата покупки',
+    )
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
