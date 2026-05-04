@@ -2,7 +2,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Event, Reservation, Session, Ticket
+from .models import Event, Purchase, Reservation, Session, Ticket
 from .services import release_expired_reservations
 
 
@@ -89,6 +89,23 @@ class ReservationSerializer(serializers.ModelSerializer):
             'purchased_at',
             'status',
             'comment',
+        )
+
+
+class PurchaseSerializer(serializers.ModelSerializer):
+    """Сериализатор выполненной покупки билета."""
+
+    ticket = TicketSerializer(read_only=True)
+
+    class Meta:
+        model = Purchase
+        fields = (
+            'id',
+            'ticket',
+            'amount',
+            'purchased_at',
+            'canceled_at',
+            'status',
         )
 
 
@@ -180,5 +197,80 @@ class ReservationPurchaseSerializer(serializers.Serializer):
             if updated_reservations == 0 or updated_tickets == 0:
                 raise serializers.ValidationError('Не удалось завершить покупку выбранного билета.')
 
+            Purchase.objects.create(
+                reservation=reservation,
+                ticket_id=reservation.ticket_id,
+                amount=reservation.ticket.price,
+                status=Purchase.Status.COMPLETED,
+            )
+
         reservation.refresh_from_db()
         return reservation
+
+
+class ReservationCancelSerializer(serializers.Serializer):
+    """Сериализатор ручной отмены активного резервирования."""
+
+    def save(self, **kwargs):
+        """Отменяет бронь и возвращает билет в доступное состояние."""
+        reservation = self.context['reservation']
+
+        # Перед отменой освобождаются уже просроченные резервы.
+        release_expired_reservations()
+
+        reservation.refresh_from_db()
+
+        if reservation.status != Reservation.Status.ACTIVE:
+            raise serializers.ValidationError('Отмена доступна только для активного резервирования.')
+
+        with transaction.atomic():
+            updated_reservations = Reservation.objects.filter(
+                pk=reservation.pk,
+                status=Reservation.Status.ACTIVE,
+            ).update(status=Reservation.Status.CANCELED)
+
+            updated_tickets = Ticket.objects.filter(
+                pk=reservation.ticket_id,
+                status=Ticket.Status.RESERVED,
+            ).update(status=Ticket.Status.AVAILABLE)
+
+            if updated_reservations == 0 or updated_tickets == 0:
+                raise serializers.ValidationError('Не удалось отменить выбранное резервирование.')
+
+        reservation.refresh_from_db()
+        return reservation
+
+
+class PurchaseCancelSerializer(serializers.Serializer):
+    """Сериализатор отмены ранее завершенной покупки."""
+
+    def save(self, **kwargs):
+        """Отменяет покупку и возвращает билет в доступное состояние."""
+        purchase = self.context['purchase']
+        reservation = purchase.reservation
+
+        purchase.refresh_from_db()
+        reservation.refresh_from_db()
+
+        if purchase.status != Purchase.Status.COMPLETED:
+            raise serializers.ValidationError('Отмена доступна только для завершенной покупки.')
+
+        with transaction.atomic():
+            updated_purchases = Purchase.objects.filter(
+                pk=purchase.pk,
+                status=Purchase.Status.COMPLETED,
+            ).update(
+                status=Purchase.Status.CANCELED,
+                canceled_at=timezone.now(),
+            )
+
+            updated_tickets = Ticket.objects.filter(
+                pk=purchase.ticket_id,
+                status=Ticket.Status.SOLD,
+            ).update(status=Ticket.Status.AVAILABLE)
+
+            if updated_purchases == 0 or updated_tickets == 0:
+                raise serializers.ValidationError('Не удалось отменить покупку выбранного билета.')
+
+        purchase.refresh_from_db()
+        return purchase

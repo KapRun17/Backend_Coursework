@@ -1,7 +1,7 @@
 from django.test import TestCase
 from django.utils import timezone
 
-from .models import Event, Reservation, Session, Ticket
+from .models import Event, Purchase, Reservation, Session, Ticket
 from .services import release_expired_reservations
 
 
@@ -227,11 +227,14 @@ class EventApiTests(TestCase):
 
         reservation.refresh_from_db()
         ticket.refresh_from_db()
+        purchase = Purchase.objects.get()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(reservation.status, Reservation.Status.PURCHASED)
         self.assertIsNotNone(reservation.purchased_at)
         self.assertEqual(ticket.status, Ticket.Status.SOLD)
+        self.assertEqual(purchase.status, Purchase.Status.COMPLETED)
+        self.assertEqual(purchase.amount, ticket.price)
 
     def test_expired_reservation_returns_ticket_to_available(self):
         """Просроченная бронь должна освобождать билет для нового выбора."""
@@ -307,3 +310,123 @@ class EventApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(reservation.status, Reservation.Status.EXPIRED)
         self.assertEqual(ticket.status, Ticket.Status.AVAILABLE)
+
+    def test_reservation_detail_returns_created_reservation(self):
+        """API должен возвращать текущее состояние резервирования."""
+        event = Event.objects.create(
+            title='Чайка',
+            event_type=Event.EventType.THEATER,
+            venue='Экспериментальная сцена',
+            duration_minutes=110,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='G4',
+            price='1400.00',
+            status=Ticket.Status.RESERVED,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Анна Романова',
+            customer_email='anna@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            status=Reservation.Status.ACTIVE,
+        )
+
+        response = self.client.get(f'/api/reservations/{reservation.id}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['id'], reservation.id)
+        self.assertEqual(response.json()['status'], Reservation.Status.ACTIVE)
+
+    def test_cancel_returns_ticket_to_available(self):
+        """Ручная отмена брони должна освобождать билет."""
+        event = Event.objects.create(
+            title='Начало',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 4',
+            duration_minutes=148,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='H6',
+            price='700.00',
+            status=Ticket.Status.RESERVED,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Дмитрий Волков',
+            customer_email='dmitry@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            status=Reservation.Status.ACTIVE,
+        )
+
+        response = self.client.post(f'/api/reservations/{reservation.id}/cancel/', data={}, content_type='application/json')
+
+        reservation.refresh_from_db()
+        ticket.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reservation.status, Reservation.Status.CANCELED)
+        self.assertEqual(ticket.status, Ticket.Status.AVAILABLE)
+
+    def test_purchase_cancel_returns_ticket_to_available(self):
+        """Отмена покупки должна возвращать билет в доступное состояние."""
+        event = Event.objects.create(
+            title='Матрица',
+            event_type=Event.EventType.MOVIE,
+            venue='Кинозал 1',
+            duration_minutes=136,
+            is_published=True,
+        )
+        session = Session.objects.create(
+            event=event,
+            start_at=timezone.now(),
+            is_published=True,
+        )
+        ticket = Ticket.objects.create(
+            session=session,
+            seat_number='J3',
+            price='900.00',
+            status=Ticket.Status.SOLD,
+        )
+        reservation = Reservation.objects.create(
+            ticket=ticket,
+            customer_name='Игорь Мельников',
+            customer_email='igor@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            purchased_at=timezone.now(),
+            status=Reservation.Status.PURCHASED,
+        )
+        purchase = Purchase.objects.create(
+            reservation=reservation,
+            ticket=ticket,
+            amount='900.00',
+            status=Purchase.Status.COMPLETED,
+        )
+
+        response = self.client.post(
+            f'/api/reservations/{reservation.id}/purchase/cancel/',
+            data={},
+            content_type='application/json',
+        )
+
+        ticket.refresh_from_db()
+        purchase.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ticket.status, Ticket.Status.AVAILABLE)
+        self.assertEqual(purchase.status, Purchase.Status.CANCELED)
+        self.assertIsNotNone(purchase.canceled_at)

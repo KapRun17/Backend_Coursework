@@ -110,10 +110,10 @@ class Reservation(models.Model):
         EXPIRED = 'expired', 'Истекло'
         PURCHASED = 'purchased', 'Выкуплено'
 
-    ticket = models.OneToOneField(
+    ticket = models.ForeignKey(
         Ticket,
         on_delete=models.CASCADE,
-        related_name='reservation',
+        related_name='reservations',
         verbose_name='Билет',
     )
     customer_name = models.CharField(max_length=255, verbose_name='Имя клиента')
@@ -140,3 +140,49 @@ class Reservation(models.Model):
 
     def __str__(self):
         return f'{self.customer_name} - {self.ticket}'
+
+
+class Purchase(models.Model):
+    """Запись о покупке билета, выполненной на основе резервирования."""
+
+    class Status(models.TextChoices):
+        COMPLETED = 'completed', 'Завершена'
+        CANCELED = 'canceled', 'Отменена'
+
+    reservation = models.OneToOneField(
+        Reservation,
+        on_delete=models.CASCADE,
+        related_name='purchase',
+        verbose_name='Резервирование',
+    )
+    ticket = models.ForeignKey(
+        Ticket,
+        on_delete=models.CASCADE,
+        related_name='purchases',
+        verbose_name='Билет',
+    )
+    amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        verbose_name='Сумма покупки',
+    )
+    purchased_at = models.DateTimeField(auto_now_add=True, verbose_name='Дата покупки')
+    canceled_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Дата отмены покупки',
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.COMPLETED,
+        verbose_name='Статус',
+    )
+
+    class Meta:
+        verbose_name = 'Покупка'
+        verbose_name_plural = 'Покупки'
+        ordering = ['-purchased_at']
+
+    def __str__(self):
+        return f'Покупка {self.ticket} - {self.amount}'

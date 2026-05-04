@@ -4,14 +4,17 @@ from django.utils.dateparse import parse_date
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view
-from rest_framework.generics import CreateAPIView, GenericAPIView, ListAPIView
+from rest_framework.generics import CreateAPIView, GenericAPIView, ListAPIView, RetrieveAPIView
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
 from .models import Event, Reservation, Session, Ticket
 from .serializers import (
+    ReservationCancelSerializer,
     EventSerializer,
     HealthCheckSerializer,
+    PurchaseCancelSerializer,
+    PurchaseSerializer,
     ReservationCreateSerializer,
     ReservationPurchaseSerializer,
     ReservationSerializer,
@@ -143,5 +146,75 @@ class ReservationPurchaseView(GenericAPIView):
         serializer = self.get_serializer(data=request.data, context={'reservation': reservation})
         serializer.is_valid(raise_exception=True)
         reservation = serializer.save()
+        response_serializer = PurchaseSerializer(reservation.purchase)
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+class ReservationDetailView(RetrieveAPIView):
+    """Просмотр состояния резервирования по идентификатору."""
+
+    serializer_class = ReservationSerializer
+
+    def get_queryset(self):
+        # Перед просмотром состояние брони синхронизируется с текущим временем.
+        release_expired_reservations()
+        return Reservation.objects.select_related('ticket__session__event')
+
+
+@extend_schema(
+    request=None,
+    responses={200: ReservationSerializer},
+)
+class ReservationCancelView(GenericAPIView):
+    """Ручная отмена активного резервирования."""
+
+    serializer_class = ReservationCancelSerializer
+
+    def get_reservation(self):
+        """Возвращает резервирование по идентификатору из URL."""
+        try:
+            return Reservation.objects.select_related('ticket').get(pk=self.kwargs['reservation_id'])
+        except Reservation.DoesNotExist as exc:
+            raise NotFound('Указанное резервирование не найдено.') from exc
+
+    def post(self, request, *args, **kwargs):
+        """Отменяет активную бронь и освобождает билет."""
+        reservation = self.get_reservation()
+        serializer = self.get_serializer(data=request.data, context={'reservation': reservation})
+        serializer.is_valid(raise_exception=True)
+        reservation = serializer.save()
         response_serializer = ReservationSerializer(reservation)
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+@extend_schema(
+    request=None,
+    responses={200: PurchaseSerializer},
+)
+class PurchaseCancelView(GenericAPIView):
+    """Отмена ранее завершенной покупки билета."""
+
+    serializer_class = PurchaseCancelSerializer
+
+    def get_purchase(self):
+        """Возвращает покупку по идентификатору резервирования."""
+        try:
+            reservation = Reservation.objects.select_related('purchase', 'ticket').get(
+                pk=self.kwargs['reservation_id']
+            )
+        except Reservation.DoesNotExist as exc:
+            raise NotFound('Указанное резервирование не найдено.') from exc
+
+        try:
+            return reservation.purchase
+        except Exception as exc:
+            raise NotFound('Для указанного резервирования покупка не найдена.') from exc
+
+    def post(self, request, *args, **kwargs):
+        """Отменяет покупку и возвращает билет в список доступных."""
+        purchase = self.get_purchase()
+        serializer = self.get_serializer(data=request.data, context={'purchase': purchase})
+        serializer.is_valid(raise_exception=True)
+        purchase = serializer.save()
+        response_serializer = PurchaseSerializer(purchase)
         return Response(response_serializer.data, status=status.HTTP_200_OK)

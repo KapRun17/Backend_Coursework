@@ -75,12 +75,29 @@ class Migration(migrations.Migration):
                 ('purchased_at', models.DateTimeField(blank=True, null=True, verbose_name='Дата покупки')),
                 ('status', models.CharField(choices=[('active', 'Активно'), ('canceled', 'Отменено'), ('expired', 'Истекло'), ('purchased', 'Выкуплено')], default='active', max_length=16, verbose_name='Статус')),
                 ('comment', models.TextField(blank=True, verbose_name='Комментарий')),
-                ('ticket', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='reservation', to='reservations.ticket', verbose_name='Билет')),
+                ('ticket', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='reservations', to='reservations.ticket', verbose_name='Билет')),
             ],
             options={
                 'verbose_name': 'Резервирование',
                 'verbose_name_plural': 'Резервирования',
                 'ordering': ['-reserved_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Purchase',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('amount', models.DecimalField(decimal_places=2, max_digits=10, verbose_name='Сумма покупки')),
+                ('purchased_at', models.DateTimeField(auto_now_add=True, verbose_name='Дата покупки')),
+                ('canceled_at', models.DateTimeField(blank=True, null=True, verbose_name='Дата отмены покупки')),
+                ('status', models.CharField(choices=[('completed', 'Завершена'), ('canceled', 'Отменена')], default='completed', max_length=16, verbose_name='Статус')),
+                ('reservation', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='purchase', to='reservations.reservation', verbose_name='Резервирование')),
+                ('ticket', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='purchases', to='reservations.ticket', verbose_name='Билет')),
+            ],
+            options={
+                'verbose_name': 'Покупка',
+                'verbose_name_plural': 'Покупки',
+                'ordering': ['-purchased_at'],
             },
         ),
         migrations.AddConstraint(

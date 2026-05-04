@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Event, Reservation, Session, Ticket
+from .models import Event, Purchase, Reservation, Session, Ticket
 
 
 class SessionInline(admin.TabularInline):
@@ -45,3 +45,12 @@ class ReservationAdmin(admin.ModelAdmin):
     list_display = ('ticket', 'customer_name', 'customer_email', 'status', 'expires_at', 'purchased_at')
     list_filter = ('status', 'expires_at')
     search_fields = ('customer_name', 'customer_email', 'ticket__seat_number')
+
+
+@admin.register(Purchase)
+class PurchaseAdmin(admin.ModelAdmin):
+    """Настройки отображения покупок в административной панели."""
+
+    list_display = ('ticket', 'amount', 'status', 'purchased_at', 'canceled_at')
+    list_filter = ('status', 'purchased_at')
+    search_fields = ('ticket__seat_number', 'reservation__customer_name', 'reservation__customer_email')
