@@ -1,9 +1,12 @@
 from django.db import transaction
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
 
 from .models import Event, Purchase, Reservation, Session, Ticket
 from .services import release_expired_reservations
+
+User = get_user_model()
 
 
 class HealthCheckSerializer(serializers.Serializer):
@@ -76,11 +79,13 @@ class ReservationSerializer(serializers.ModelSerializer):
     """Сериализатор созданного резервирования."""
 
     ticket = TicketSerializer(read_only=True)
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
 
     class Meta:
         model = Reservation
         fields = (
             'id',
+            'user_id',
             'ticket',
             'customer_name',
             'customer_email',
@@ -96,11 +101,13 @@ class PurchaseSerializer(serializers.ModelSerializer):
     """Сериализатор выполненной покупки билета."""
 
     ticket = TicketSerializer(read_only=True)
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
 
     class Meta:
         model = Purchase
         fields = (
             'id',
+            'user_id',
             'ticket',
             'amount',
             'purchased_at',
@@ -112,10 +119,19 @@ class PurchaseSerializer(serializers.ModelSerializer):
 class ReservationCreateSerializer(serializers.Serializer):
     """Сериализатор создания нового резервирования."""
 
+    user_id = serializers.IntegerField(required=False)
     ticket_id = serializers.IntegerField()
     customer_name = serializers.CharField(max_length=255)
     customer_email = serializers.EmailField()
     comment = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_user_id(self, value):
+        """Проверяет существование пользователя при передаче его идентификатора."""
+        try:
+            User.objects.get(pk=value, is_active=True)
+        except User.DoesNotExist as exc:
+            raise serializers.ValidationError('Указанный пользователь не существует или заблокирован.') from exc
+        return value
 
     def validate_ticket_id(self, value):
         """Проверяет существование билета и доступность связанного сеанса."""
@@ -131,6 +147,7 @@ class ReservationCreateSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         """Создает резервирование и переводит билет в состояние резерва на одну минуту."""
+        user_id = validated_data.get('user_id')
         ticket_id = validated_data['ticket_id']
         comment = validated_data.get('comment', '')
 
@@ -151,6 +168,7 @@ class ReservationCreateSerializer(serializers.Serializer):
             ticket = Ticket.objects.select_related('session__event').get(pk=ticket_id)
 
             reservation = Reservation.objects.create(
+                user_id=user_id,
                 ticket=ticket,
                 customer_name=validated_data['customer_name'],
                 customer_email=validated_data['customer_email'],
@@ -198,6 +216,7 @@ class ReservationPurchaseSerializer(serializers.Serializer):
                 raise serializers.ValidationError('Не удалось завершить покупку выбранного билета.')
 
             Purchase.objects.create(
+                user=reservation.user,
                 reservation=reservation,
                 ticket_id=reservation.ticket_id,
                 amount=reservation.ticket.price,

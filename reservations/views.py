@@ -8,7 +8,7 @@ from rest_framework.generics import CreateAPIView, GenericAPIView, ListAPIView, 
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
-from .models import Event, Reservation, Session, Ticket
+from .models import Event, Purchase, Reservation, Session, Ticket
 from .serializers import (
     ReservationCancelSerializer,
     EventSerializer,
@@ -162,6 +162,34 @@ class ReservationDetailView(RetrieveAPIView):
 
 
 @extend_schema(
+    parameters=[
+        OpenApiParameter(
+            name='user_id',
+            location=OpenApiParameter.QUERY,
+            required=False,
+            type=int,
+            description='Идентификатор пользователя для фильтрации списка.',
+        ),
+    ]
+)
+class ReservationListView(ListAPIView):
+    """Список резервирований с возможностью фильтрации по пользователю."""
+
+    serializer_class = ReservationSerializer
+
+    def get_queryset(self):
+        # Перед выдачей списка состояние брони синхронизируется с текущим временем.
+        release_expired_reservations()
+        queryset = Reservation.objects.select_related('ticket__session__event', 'user').order_by('-reserved_at')
+
+        user_id = self.request.query_params.get('user_id')
+        if user_id:
+            queryset = queryset.filter(user_id=user_id)
+
+        return queryset
+
+
+@extend_schema(
     request=None,
     responses={200: ReservationSerializer},
 )
@@ -218,3 +246,29 @@ class PurchaseCancelView(GenericAPIView):
         purchase = serializer.save()
         response_serializer = PurchaseSerializer(purchase)
         return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+@extend_schema(
+    parameters=[
+        OpenApiParameter(
+            name='user_id',
+            location=OpenApiParameter.QUERY,
+            required=False,
+            type=int,
+            description='Идентификатор пользователя для фильтрации списка покупок.',
+        ),
+    ]
+)
+class PurchaseListView(ListAPIView):
+    """Список покупок с возможностью фильтрации по пользователю."""
+
+    serializer_class = PurchaseSerializer
+
+    def get_queryset(self):
+        queryset = Purchase.objects.select_related('ticket__session__event', 'user').order_by('-purchased_at')
+
+        user_id = self.request.query_params.get('user_id')
+        if user_id:
+            queryset = queryset.filter(user_id=user_id)
+
+        return queryset

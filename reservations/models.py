@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -110,6 +111,14 @@ class Reservation(models.Model):
         EXPIRED = 'expired', 'Истекло'
         PURCHASED = 'purchased', 'Выкуплено'
 
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='reservations',
+        null=True,
+        blank=True,
+        verbose_name='Пользователь',
+    )
     ticket = models.ForeignKey(
         Ticket,
         on_delete=models.CASCADE,
@@ -149,6 +158,14 @@ class Purchase(models.Model):
         COMPLETED = 'completed', 'Завершена'
         CANCELED = 'canceled', 'Отменена'
 
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='purchases',
+        null=True,
+        blank=True,
+        verbose_name='Пользователь',
+    )
     reservation = models.OneToOneField(
         Reservation,
         on_delete=models.CASCADE,

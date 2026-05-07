@@ -18,6 +18,8 @@ urlpatterns = [
     path('sessions/<int:session_id>/tickets/', views.TicketListView.as_view(), name='ticket-list'),
     # Создание резервирования фиксирует выбор клиента и меняет статус билета.
     path('reservations/', views.ReservationCreateView.as_view(), name='reservation-create'),
+    # Список резервирований используется для просмотра истории операций.
+    path('reservations/list/', views.ReservationListView.as_view(), name='reservation-list'),
     # Просмотр резервирования позволяет проверить его текущее состояние.
     path('reservations/<int:pk>/', views.ReservationDetailView.as_view(), name='reservation-detail'),
     # Mock-покупка завершает полный пользовательский цикл от выбора до оплаты.
@@ -32,6 +34,8 @@ urlpatterns = [
         views.PurchaseCancelView.as_view(),
         name='purchase-cancel',
     ),
+    # Список покупок используется для просмотра истории оплаченных билетов.
+    path('purchases/', views.PurchaseListView.as_view(), name='purchase-list'),
     # Ручная отмена активной брони возвращает билет в список доступных.
     path(
         'reservations/<int:reservation_id>/cancel/',

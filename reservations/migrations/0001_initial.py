@@ -9,6 +9,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
+        ('auth', '0012_alter_user_first_name_max_length'),
     ]
 
     operations = [
@@ -76,6 +77,7 @@ class Migration(migrations.Migration):
                 ('status', models.CharField(choices=[('active', 'Активно'), ('canceled', 'Отменено'), ('expired', 'Истекло'), ('purchased', 'Выкуплено')], default='active', max_length=16, verbose_name='Статус')),
                 ('comment', models.TextField(blank=True, verbose_name='Комментарий')),
                 ('ticket', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='reservations', to='reservations.ticket', verbose_name='Билет')),
+                ('user', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='reservations', to='auth.user', verbose_name='Пользователь')),
             ],
             options={
                 'verbose_name': 'Резервирование',
@@ -93,6 +95,7 @@ class Migration(migrations.Migration):
                 ('status', models.CharField(choices=[('completed', 'Завершена'), ('canceled', 'Отменена')], default='completed', max_length=16, verbose_name='Статус')),
                 ('reservation', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='purchase', to='reservations.reservation', verbose_name='Резервирование')),
                 ('ticket', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='purchases', to='reservations.ticket', verbose_name='Билет')),
+                ('user', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='purchases', to='auth.user', verbose_name='Пользователь')),
             ],
             options={
                 'verbose_name': 'Покупка',

@@ -1,8 +1,11 @@
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from reservations.models import Event, Reservation, Session, Ticket
+from reservations.models import Event, Purchase, Reservation, Session, Ticket
+
+User = get_user_model()
 
 
 class Command(BaseCommand):
@@ -29,6 +32,19 @@ class Command(BaseCommand):
     def _create_demo_data(self):
         """Создает набор мероприятий, сеансов и билетов для ручной проверки."""
         current_timezone = timezone.get_current_timezone()
+
+        demo_user = User.objects.create_user(
+            username='demo_user',
+            email='demo_user@example.com',
+            password='demo_pass_123',
+            first_name='Демо',
+            last_name='Пользователь',
+        )
+        User.objects.create_superuser(
+            username='demo_admin',
+            email='demo_admin@example.com',
+            password='demo_admin_123',
+        )
 
         movie = Event.objects.create(
             title='Интерстеллар',
@@ -86,3 +102,37 @@ class Command(BaseCommand):
                 price='1200.00',
                 status=Ticket.Status.AVAILABLE,
             )
+
+        reserved_ticket = Ticket.objects.get(session=movie_session_1, seat_number='A1')
+        reserved_ticket.status = Ticket.Status.RESERVED
+        reserved_ticket.save(update_fields=['status'])
+        Reservation.objects.create(
+            user=demo_user,
+            ticket=reserved_ticket,
+            customer_name='Демо Пользователь',
+            customer_email='demo_user@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            status=Reservation.Status.ACTIVE,
+            comment='Демонстрационная активная бронь',
+        )
+
+        purchased_ticket = Ticket.objects.get(session=theater_session_1, seat_number='B1')
+        purchased_ticket.status = Ticket.Status.SOLD
+        purchased_ticket.save(update_fields=['status'])
+        purchase_reservation = Reservation.objects.create(
+            user=demo_user,
+            ticket=purchased_ticket,
+            customer_name='Демо Пользователь',
+            customer_email='demo_user@example.com',
+            expires_at=timezone.now() + timezone.timedelta(minutes=1),
+            purchased_at=timezone.now(),
+            status=Reservation.Status.PURCHASED,
+            comment='Демонстрационная покупка',
+        )
+        Purchase.objects.create(
+            user=demo_user,
+            reservation=purchase_reservation,
+            ticket=purchased_ticket,
+            amount=purchased_ticket.price,
+            status=Purchase.Status.COMPLETED,
+        )
